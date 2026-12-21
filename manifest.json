@@ -1,0 +1,10 @@
+{
+"name": "CantiereVoce - Report Vocali di Cantiere",
+"short_name": "CantiereVoce",
+"description": "Rendicontazione giornaliera di cantiere tramite messaggi vocali.",
+"start_url": "./index.html",
+"display": "standalone",
+"background_color": "#0f172a",
+"theme_color": "#0f172a",
+"orientation": "portrait"
+}

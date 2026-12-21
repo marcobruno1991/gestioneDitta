@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CantiereVoce - Report Vocali di Cantiere</title>
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#0f172a">
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: {
+                        slate: { 850: '#152033', 900: '#0f172a' },
+                        amber: { 500: '#f59e0b', 600: '#d97706' }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Foglio di stile dedicato -->
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="text-slate-800 antialiased">
+
+    <div id="app" class="app-shell bg-slate-50 flex flex-col relative">
+
+        <!-- Header Fisso -->
+        <header class="bg-slate-900 text-white px-4 py-3.5 flex items-center justify-between shrink-0 z-20 shadow-md">
+            <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-amber-500 flex items-center justify-center text-slate-900 font-extrabold shadow-inner">
+                    <i class="fa-solid fa-helmet-safety text-lg"></i>
+                </div>
+                <div>
+                    <h1 class="font-bold text-base leading-tight tracking-tight">Marco Ferraris Srl</h1>
+                    <p id="header-subtitle" class="text-[11px] text-slate-300 font-medium">Seleziona profilo</p>
+                </div>
+            </div>
+            <button id="btn-logout" onclick="appLogout()" class="hidden text-xs font-semibold bg-slate-800 hover:bg-slate-700 active:scale-95 transition border border-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+                <i class="fa-solid fa-right-from-bracket text-amber-400"></i>
+                <span>Cambia</span>
+            </button>
+        </header>
+
+        <!-- Area Toast Notifiche -->
+        <div id="toast-container" class="absolute top-16 left-4 right-4 z-50 pointer-events-none flex flex-col gap-2"></div>
+
+        <!-- AREA CONTENUTI SCROLLABILE -->
+        <main id="main-content" class="flex-1 overflow-y-auto pb-24">
+
+            <!-- SCHERMATA 1: LOGIN / SELEZIONE UTENTE -->
+            <section id="view-login" class="p-5 flex flex-col justify-between min-h-full">
+                <div>
+                    <div class="text-center my-4">
+                        <div class="inline-flex items-center gap-1.5 bg-amber-100 text-amber-800 text-xs font-bold px-3 py-1 rounded-full mb-3">
+                            <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                            Versione PWA • Accesso PIN
+                        </div>
+                        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">Chi sta usando l'app?</h2>
+                        <p class="text-sm text-slate-500 mt-1">Seleziona il tuo profilo e inserisci il PIN a 4 cifre.</p>
+                    </div>
+
+                    <div class="mt-6">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2 px-1">Amministrazione</p>
+                        <button onclick="openPinModal('master', 'Titolare (Master)')" class="w-full bg-slate-900 hover:bg-slate-800 active:scale-[0.99] transition text-white p-4 rounded-2xl shadow-lg flex items-center justify-between border border-slate-700">
+                            <div class="flex items-center gap-3.5 text-left">
+                                <div class="w-12 h-12 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-400 text-xl">
+                                    <i class="fa-solid fa-user-tie"></i>
+                                </div>
+                                <div>
+                                    <div class="font-bold text-base flex items-center gap-2">
+                                        <span>Master (Titolare)</span>
+                                        <i class="fa-solid fa-lock text-xs text-amber-400"></i>
+                                    </div>
+                                    <div class="text-xs text-slate-300">Report completi, cantieri ed export Excel</div>
+                                </div>
+                            </div>
+                            <i class="fa-solid fa-chevron-right text-slate-400"></i>
+                        </button>
+                    </div>
+
+                    <div class="mt-6">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2 px-1">Squadra Operai</p>
+                        <div class="grid grid-cols-1 gap-2.5" id="workers-login-list"></div>
+                    </div>
+                </div>
+
+                <div class="mt-8 text-center">
+                    <button onclick="resetDemoData()" class="text-xs text-slate-400 hover:text-slate-600 underline py-2">
+                        <i class="fa-solid fa-rotate-right mr-1"></i> Ripristina dati di esempio
+                    </button>
+                </div>
+            </section>
+
+            <!-- SCHERMATA 2: OPERAIO - REGISTRAZIONE -->
+            <section id="view-worker-record" class="hidden p-4 space-y-5">
+                <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex items-center justify-between">
+                    <div>
+                        <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Oggi è</p>
+                        <p id="today-date-label" class="text-sm font-bold text-slate-800 capitalize">--</p>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Tuo stato</p>
+                        <span id="worker-today-status" class="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full mt-0.5">
+                            <i class="fa-solid fa-circle-check"></i> Pronto
+                        </span>
+                    </div>
+                </div>
+
+                <div id="recorder-card" class="bg-white rounded-3xl p-6 shadow-md border border-slate-200 flex flex-col items-center text-center">
+                    <h2 class="text-lg font-extrabold text-slate-900">Nuovo rapporto vocale</h2>
+                    <p class="text-xs text-slate-500 mt-1 max-w-[260px]">
+                        Di' <strong>orario di inizio</strong>, <strong>fine</strong>, <strong>cantiere</strong> e <strong>lavori svolti</strong>.
+                    </p>
+
+                    <div class="h-12 flex items-center justify-center gap-1.5 mt-4 mb-2">
+                        <div id="wave-container" class="hidden items-center gap-1.5 h-8">
+                            <span class="wave-bar"></span>
+                            <span class="wave-bar"></span>
+                            <span class="wave-bar"></span>
+                            <span class="wave-bar"></span>
+                            <span class="wave-bar"></span>
+                        </div>
+                        <span id="record-timer" class="text-2xl font-mono font-bold text-slate-700 ml-2">00:00</span>
+                    </div>
+
+                    <button id="btn-record" onclick="toggleRecording()" class="w-32 h-32 rounded-full bg-amber-500 hover:bg-amber-600 active:scale-95 transition-all shadow-xl flex flex-col items-center justify-center text-slate-900 border-4 border-amber-200 my-2 select-none">
+                        <i id="record-icon" class="fa-solid fa-microphone text-4xl mb-1"></i>
+                        <span id="record-label" class="text-xs font-extrabold uppercase tracking-wider">Registra</span>
+                    </button>
+
+                    <div id="live-transcript-box" class="hidden w-full mt-4 bg-slate-50 border border-slate-200 rounded-xl p-3 text-left">
+                        <p class="text-[10px] font-bold uppercase text-slate-400 mb-1 flex items-center gap-1.5">
+                            <span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span>
+                            Trascrizione in tempo reale
+                        </p>
+                        <p id="live-transcript-text" class="text-sm text-slate-700 italic leading-relaxed">In ascolto...</p>
+                    </div>
+
+                    <p id="speech-support-warning" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-3">
+                        <i class="fa-solid fa-triangle-exclamation mr-1"></i>
+                        Il tuo browser non supporta la dettatura live. Usa il pulsante di simulazione qui sotto.
+                    </p>
+
+                    <div class="w-full pt-4 mt-4 border-t border-slate-100">
+                        <button onclick="simulateVoiceReport()" class="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] transition text-slate-700 text-xs font-bold flex items-center justify-center gap-2 border border-slate-200">
+                            <i class="fa-solid fa-wand-magic-sparkles text-amber-600"></i>
+                            <span>Simula vocale di esempio (Test rapido)</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Schermata di conferma dati estratti -->
+                <div id="confirm-card" class="hidden bg-white rounded-3xl p-5 shadow-lg border-2 border-emerald-500 space-y-4">
+                    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                        <div class="flex items-center gap-2">
+                            <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                                <i class="fa-solid fa-check-double"></i>
+                            </span>
+                            <div>
+                                <h3 class="font-extrabold text-slate-900 text-sm">Controlla e conferma</h3>
+                                <p class="text-[11px] text-slate-500">Modifica eventuali errori prima di inviare</p>
+                            </div>
+                        </div>
+                        <span id="calc-hours-badge" class="bg-slate-900 text-amber-400 font-bold text-xs px-2.5 py-1 rounded-lg">-- h</span>
+                    </div>
+
+                    <form id="report-form" onsubmit="saveReport(event)" class="space-y-3.5">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1">Data</label>
+                            <input type="date" id="form-data" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-bold text-slate-600 mb-1">Ora inizio</label>
+                                <input type="time" id="form-inizio" required onchange="updateCalculatedHours()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-slate-600 mb-1">Ora fine</label>
+                                <input type="time" id="form-fine" required onchange="updateCalculatedHours()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1">Cantiere</label>
+                            <input type="text" id="form-cantiere" list="cantieri-datalist" required oninput="checkNewCantiereHint()" placeholder="Seleziona o scrivi il cantiere..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            <datalist id="cantieri-datalist"></datalist>
+                            <p id="new-cantiere-hint" class="hidden mt-1.5 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                                <i class="fa-solid fa-sparkles text-amber-500"></i>
+                                <span>Nuovo cantiere (non in elenco): puoi salvarlo comunque.</span>
+                            </p>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1">Lavori svolti</label>
+                            <textarea id="form-lavori" rows="3" required placeholder="Descrivi i lavori eseguiti..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+                        </div>
+
+                        <div class="bg-slate-50 rounded-xl p-3 border border-slate-200">
+                            <p class="text-[10px] font-bold uppercase text-slate-400 mb-1">Trascrizione vocale originale</p>
+                            <p id="form-trascrizione" class="text-xs text-slate-600 italic leading-relaxed">--</p>
+                        </div>
+
+                        <div class="grid grid-cols-3 gap-2 pt-2">
+                            <button type="button" onclick="cancelConfirm()" class="col-span-1 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition">Annulla</button>
+                            <button type="submit" class="col-span-2 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2">
+                                <i class="fa-solid fa-cloud-arrow-up"></i>
+                                <span>Salva rapporto</span>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </section>
+
+            <!-- SCHERMATA 3: OPERAIO - I MIEI REPORT -->
+            <section id="view-worker-history" class="hidden p-4 space-y-4">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-lg font-extrabold text-slate-900">I miei report</h2>
+                    <span id="worker-history-count" class="text-xs font-bold bg-slate-200 text-slate-700 px-2.5 py-1 rounded-full">0</span>
+                </div>
+                <div id="worker-reports-list" class="space-y-3"></div>
+            </section>
+
+            <!-- SCHERMATA 4: MASTER (TITOLARE) -->
+            <section id="view-master" class="hidden p-4 space-y-4">
+                <div class="grid grid-cols-3 gap-2.5">
+                    <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm text-center">
+                        <p class="text-[10px] font-bold uppercase text-slate-400">Report</p>
+                        <p id="kpi-count" class="text-xl font-extrabold text-slate-900 mt-0.5">0</p>
+                    </div>
+                    <div class="bg-slate-900 rounded-2xl p-3 shadow-sm text-center">
+                        <p class="text-[10px] font-bold uppercase text-slate-400">Totale Ore</p>
+                        <p id="kpi-hours" class="text-xl font-extrabold text-amber-400 mt-0.5">0.0</p>
+                    </div>
+                    <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm text-center">
+                        <p class="text-[10px] font-bold uppercase text-slate-400">Operai</p>
+                        <p id="kpi-workers" class="text-xl font-extrabold text-emerald-600 mt-0.5">0</p>
+                    </div>
+                </div>
+
+                <!-- Gestisci Cantieri -->
+                <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-3">
+                    <button type="button" onclick="toggleCantieriPanel()" class="w-full flex items-center justify-between text-left">
+                        <span class="text-xs font-bold text-slate-800 flex items-center gap-2">
+                            <i class="fa-solid fa-location-dot text-amber-500"></i>
+                            <span>Gestisci Cantieri</span>
+                            <span id="cantieri-count-badge" class="bg-slate-100 text-slate-600 text-[10px] font-extrabold px-2 py-0.5 rounded-full">0</span>
+                        </span>
+                        <i id="cantieri-panel-chev" class="fa-solid fa-chevron-down text-xs text-slate-400 transition-transform"></i>
+                    </button>
+
+                    <div id="cantieri-panel-body" class="hidden space-y-3 pt-2 border-t border-slate-100">
+                        <div class="flex gap-2">
+                            <input type="text" id="new-cantiere-input" placeholder="Es. Cantiere Acqui Terme..." onkeydown="if(event.key==='Enter'){event.preventDefault();addCantiere();}" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            <button type="button" onclick="addCantiere()" class="bg-slate-900 hover:bg-slate-800 active:scale-95 transition text-amber-400 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 shrink-0">
+                                <i class="fa-solid fa-plus"></i>
+                                <span>Aggiungi</span>
+                            </button>
+                        </div>
+                        <div id="master-cantieri-list" class="flex flex-wrap gap-1.5"></div>
+                    </div>
+                </div>
+
+                <!-- Filtri -->
+                <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <p class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                            <i class="fa-solid fa-filter text-amber-500"></i> Filtri
+                        </p>
+                        <button onclick="clearMasterFilters()" class="text-[11px] font-semibold text-slate-400 hover:text-slate-700">Pulisci filtri</button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <select id="filter-operaio" onchange="renderMasterView()" class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            <option value="">Tutti gli operai</option>
+                        </select>
+                        <input type="date" id="filter-data" onchange="renderMasterView()" class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                    </div>
+                    <select id="filter-cantiere" onchange="renderMasterView()" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <option value="">Tutti i cantieri</option>
+                    </select>
+                </div>
+
+                <button onclick="exportCSV()" class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] transition text-white font-bold text-xs py-3 px-4 rounded-xl shadow-md flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-file-excel text-base"></i>
+                    <span>Esporta dati filtrati in CSV (Excel / Sheets)</span>
+                </button>
+
+                <div class="space-y-3" id="master-reports-list"></div>
+            </section>
+        </main>
+
+        <!-- Bottom Navigation Bar (Solo Operaio) -->
+        <nav id="worker-bottom-nav" class="hidden absolute bottom-0 left-0 right-0 bg-white border-t border-slate-200 px-6 py-2 flex items-center justify-around shadow-[0_-4px_15px_rgba(0,0,0,0.05)] z-20">
+            <button onclick="switchWorkerTab('record')" id="nav-tab-record" class="flex flex-col items-center gap-1 py-1 px-4 text-amber-600 font-bold transition">
+                <i class="fa-solid fa-microphone-lines text-xl"></i>
+                <span class="text-[11px]">Registra</span>
+            </button>
+            <button onclick="switchWorkerTab('history')" id="nav-tab-history" class="flex flex-col items-center gap-1 py-1 px-4 text-slate-400 font-medium transition">
+                <i class="fa-solid fa-clock-rotate-left text-xl"></i>
+                <span class="text-[11px]">I miei report</span>
+            </button>
+        </nav>
+
+        <!-- MODALE TASTIERINO PIN -->
+        <div id="pin-modal" class="hidden absolute inset-0 bg-slate-900/80 backdrop-blur-sm z-40 flex items-center justify-center p-5">
+            <div class="bg-white w-full max-w-[320px] rounded-3xl p-6 shadow-2xl text-center space-y-5">
+                <div class="flex items-start justify-between">
+                    <div class="text-left">
+                        <p class="text-[10px] font-bold uppercase tracking-wider text-amber-600">Accesso protetto</p>
+                        <h3 id="pin-modal-name" class="text-lg font-extrabold text-slate-900">--</h3>
+                    </div>
+                    <button type="button" onclick="closePinModal()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+
+                <div class="flex items-center justify-center gap-3 py-1" id="pin-dots">
+                    <span class="pin-dot w-4 h-4 rounded-full border-2 border-slate-300 bg-transparent transition-all"></span>
+                    <span class="pin-dot w-4 h-4 rounded-full border-2 border-slate-300 bg-transparent transition-all"></span>
+                    <span class="pin-dot w-4 h-4 rounded-full border-2 border-slate-300 bg-transparent transition-all"></span>
+                    <span class="pin-dot w-4 h-4 rounded-full border-2 border-slate-300 bg-transparent transition-all"></span>
+                </div>
+
+                <p id="pin-error-msg" class="hidden text-xs font-bold text-red-600 -mt-2">
+                    <i class="fa-solid fa-circle-exclamation mr-1"></i>PIN errato, riprova
+                </p>
+
+                <div class="grid grid-cols-3 gap-2.5">
+                    <button type="button" onclick="pinPress('1')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">1</button>
+                    <button type="button" onclick="pinPress('2')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">2</button>
+                    <button type="button" onclick="pinPress('3')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">3</button>
+                    <button type="button" onclick="pinPress('4')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">4</button>
+                    <button type="button" onclick="pinPress('5')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">5</button>
+                    <button type="button" onclick="pinPress('6')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">6</button>
+                    <button type="button" onclick="pinPress('7')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">7</button>
+                    <button type="button" onclick="pinPress('8')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">8</button>
+                    <button type="button" onclick="pinPress('9')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">9</button>
+                    <button type="button" onclick="pinClear()" class="h-14 rounded-2xl bg-slate-50 hover:bg-slate-200 active:scale-95 text-xs font-bold text-slate-500 transition uppercase">Canc</button>
+                    <button type="button" onclick="pinPress('0')" class="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-xl font-bold text-slate-800 transition">0</button>
+                    <button type="button" onclick="pinBackspace()" class="h-14 rounded-2xl bg-slate-50 hover:bg-slate-200 active:scale-95 text-lg text-slate-600 transition flex items-center justify-center">
+                        <i class="fa-solid fa-delete-left"></i>
+                    </button>
+                </div>
+
+                <p id="pin-demo-hint" class="text-[11px] text-slate-400 bg-slate-50 border border-slate-200 rounded-xl py-1.5 px-2.5">
+                    PIN di esempio: <span class="font-mono font-bold text-slate-600" id="pin-hint-code">----</span>
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Logica applicativa dedicata -->
+    <script src="app.js"></script>
+</body>
+</html>
