@@ -116,10 +116,17 @@ async function syncFromGoogleSheets() {
         if (data.status !== 'ok') return;
 
         if (Array.isArray(data.utenti) && data.utenti.length > 0) {
-            const master = data.utenti.find((u) => u.role === 'master');
-            if (master && master.pin) state.masterPin = master.pin;
-            const workers = data.utenti.filter((u) => u.role !== 'master');
-            if (workers.length > 0) state.users = workers;
+            const master = data.utenti.find((u) => String(u.role || '').toLowerCase() === 'master');
+            if (master && master.pin !== undefined && master.pin !== null) {
+                state.masterPin = String(master.pin).trim().padStart(4, '0');
+            }
+            const workers = data.utenti.filter((u) => String(u.role || '').toLowerCase() !== 'master');
+            if (workers.length > 0) {
+                state.users = workers.map((w) => ({
+                    ...w,
+                    pin: String(w.pin || '1234').trim().padStart(4, '0')
+                }));
+            }
         }
         if (Array.isArray(data.cantieri) && data.cantieri.length > 0) {
             state.cantieri = data.cantieri;
@@ -156,6 +163,21 @@ async function postToGoogleSheets(payload) {
 
 function saveCantieriToStorage() {
     localStorage.setItem(CANTIERI_STORAGE_KEY, JSON.stringify(state.cantieri));
+}
+
+function loadCantieri() {
+    const raw = localStorage.getItem(CANTIERI_STORAGE_KEY);
+    if (raw) {
+        try {
+            const parsed = JSON.parse(raw);
+            state.cantieri = Array.isArray(parsed) && parsed.length > 0 ? parsed : [...DEFAULT_CANTIERI];
+        } catch (e) {
+            state.cantieri = [...DEFAULT_CANTIERI];
+        }
+    } else {
+        state.cantieri = [...DEFAULT_CANTIERI];
+        saveCantieriToStorage();
+    }
 }
 
 function loadReports() {
@@ -318,11 +340,11 @@ let pinState = {
 };
 
 function openPinModal(role, name) {
-    let expected = state.masterPin || MASTER_PIN;
+    let expected = String(state.masterPin || MASTER_PIN).trim().padStart(4, '0');
     if (role === 'worker') {
         const pool = state.users && state.users.length ? state.users : OPERAI;
         const op = pool.find((o) => o.name === name);
-        expected = op ? op.pin : '1234';
+        expected = op ? String(op.pin || '1234').trim().padStart(4, '0') : '1234';
     }
     pinState = { role, name, expectedPin: expected, entered: '' };
 
