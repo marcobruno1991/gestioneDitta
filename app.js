@@ -444,178 +444,76 @@ function updateWorkerTodayStatus() {
 // ==========================================
 // REGISTRAZIONE VOCALE
 // ==========================================
-function initSpeechRecognition() {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-        document.getElementById('speech-support-warning').classList.remove('hidden');
-        return;
-    }
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'it-IT';
-    recognition.continuous = false;
-    recognition.interimResults = true;
+        // ==========================================
+        // REGISTRAZIONE VOCALE (WEB SPEECH API)
+        // ==========================================
+        function dedupeAdjacentPhrases(text) {
+            const clean = String(text || '').replace(/\s+/g, ' ').trim();
+            if (!clean) return '';
 
-    let sessionId = 0;
-    let lastCommittedText = '';
-
-    const normalizeForCompare = (str) =>
-        str.toLowerCase().replace(/[.,!?;:'"()]/g, ' ').replace(/\s+/g, ' ').trim();
-
-    const stripOverlap = (prev, next) => {
-        if (!prev) return next.trim();
-        const pNorm = normalizeForCompare(prev);
-        const nNorm = normalizeForCompare(next);
-        if (!nNorm) return prev.trim();
-
-        // Se next contiene già tutta la frase precedente, usa next (caso tipico Android)
-        if (nNorm.startsWith(pNorm)) return next.trim();
-        // Se next è già dentro prev, non aggiungere nulla
-        if (pNorm.endsWith(nNorm)) return prev.trim();
-
-        // Cerca sovrapposizione tra coda di prev e testa di next (da 8 parole a 1)
-        const pWords = prev.trim().split(/\s+/);
-        const nWords = next.trim().split(/\s+/);
-        const maxK = Math.min(8, pWords.length, nWords.length);
-
-        for (let k = maxK; k >= 1; k--) {
-            const tail = normalizeForCompare(pWords.slice(-k).join(' '));
-            const head = normalizeForCompare(nWords.slice(0, k).join(' '));
-            if (tail && tail === head) {
-                return (prev.trim() + ' ' + nWords.slice(k).join(' ')).trim();
+            // 1. Rimuove parole identiche ripetute di fila (es. "Oggi Oggi ho" -> "Oggi ho")
+            const words = clean.split(' ');
+            const outWords = [];
+            for (const w of words) {
+                const prev = outWords[outWords.length - 1];
+                if (!prev || prev.toLowerCase() !== w.toLowerCase()) {
+                    outWords.push(w);
+                }
             }
-        }
-        return (prev.trim() + ' ' + next.trim()).trim();
-    };
 
-    recognition.onstart = () => {
-        sessionId++;
-        lastCommittedText = '';
-        state.currentTranscript = '';
-    };
-
-    recognition.onresult = (event) => {
-        const currentSession = sessionId;
-        if (currentSession !== sessionId) return;
-
-        let finalPart = '';
-        let interimPart = '';
-
-        // Ricostruisce da event.resultIndex evitando doppioni interni
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-            const res = event.results[i];
-            const txt = (res[0] && res[0].transcript ? res[0].transcript : '').trim();
-            if (!txt) continue;
-
-            if (res.isFinal) {
-                finalPart = stripOverlap(finalPart, txt);
-            } else {
-                interimPart = stripOverlap(interimPart, txt);
+            // 2. Rimuove blocchi/frasi (2..8 parole) ripetuti subito dopo
+            let result = outWords.join(' ');
+            for (let len = 8; len >= 2; len--) {
+                const pattern = new RegExp(`\\b((?:\\S+\\s+){${len - 1}}\\S+)\\s+\\1\\b`, 'gi');
+                result = result.replace(pattern, '$1');
             }
+            return result.trim();
         }
 
-        if (finalPart) {
-            lastCommittedText = stripOverlap(lastCommittedText, finalPart);
+        function initSpeechRecognition() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                document.getElementById('speech-support-warning').classList.remove('hidden');
+                return;
+            }
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'it-IT';
+            recognition.continuous = false; // Più stabile su Android quando il motore fa eco
+            recognition.interimResults = true;
+
+            recognition.onresult = (event) => {
+                const lastIdx = event.results.length - 1;
+                const rawLast = event.results[lastIdx]?.[0]?.transcript || '';
+
+                // Se Android invia la frase intera nell'ultimo slot, non sommiamo i precedenti
+                let finalCommitted = '';
+                for (let i = 0; i < lastIdx; i++) {
+                    if (event.results[i].isFinal) {
+                        const seg = (event.results[i][0]?.transcript || '').trim();
+                        if (seg && !rawLast.toLowerCase().includes(seg.toLowerCase())) {
+                            finalCommitted += seg + ' ';
+                        }
+                    }
+                }
+
+                const combined = `${finalCommitted} ${rawLast}`.trim();
+                const cleaned = dedupeAdjacentPhrases(combined);
+
+                console.debug('[Speech RAW]', rawLast, '| [CLEAN]', cleaned);
+
+                state.currentTranscript = cleaned;
+                document.getElementById('live-transcript-text').textContent = cleaned || 'In ascolto...';
+            };
+
+            recognition.onerror = (event) => {
+                if (event.error === 'not-allowed') {
+                    showToast('Permesso microfono negato. Usa il pulsante di simulazione.', 'error');
+                    stopRecordingIfActive();
+                }
+            };
+
+            state.recognition = recognition;
         }
-
-        const displayText = interimPart
-            ? stripOverlap(lastCommittedText, interimPart)
-            : lastCommittedText;
-
-        // Ultimo giro di pulizia per parole ripetute attaccate ("Oggi Oggi")
-        const cleaned = displayText.replace(/\b(\w+)(\s+\1\b)+/gi, '$1').replace(/\s+/g, ' ').trim();
-
-        state.currentTranscript = cleaned;
-        document.getElementById('live-transcript-text').textContent = state.currentTranscript || 'In ascolto...';
-    };
-
-    recognition.onerror = (event) => {
-        if (event.error === 'not-allowed') {
-            showToast('Permesso microfono negato. Usa il pulsante di simulazione.', 'error');
-            stopRecordingIfActive();
-        }
-    };
-
-    state.recognition = recognition;
-}
-
-function toggleRecording() {
-    if (state.isRecording) stopRecordingIfActive(true);
-    else startRecording();
-}
-
-function startRecording() {
-    state.currentTranscript = '';
-    state.secondsElapsed = 0;
-    state.isRecording = true;
-
-    const btn = document.getElementById('btn-record');
-    btn.classList.remove('bg-amber-500', 'hover:bg-amber-600', 'border-amber-200', 'text-slate-900');
-    btn.classList.add('bg-red-500', 'hover:bg-red-600', 'border-red-200', 'text-white', 'recording-pulse');
-    document.getElementById('record-icon').className = 'fa-solid fa-stop text-4xl mb-1';
-    document.getElementById('record-label').textContent = 'Stop';
-    document.getElementById('wave-container').classList.remove('hidden');
-    document.getElementById('wave-container').classList.add('flex');
-    document.getElementById('live-transcript-box').classList.remove('hidden');
-    document.getElementById('live-transcript-text').textContent = 'In ascolto... parla pure';
-    document.getElementById('confirm-card').classList.add('hidden');
-
-    updateTimerDisplay();
-    state.timerInterval = setInterval(() => {
-        state.secondsElapsed++;
-        updateTimerDisplay();
-    }, 1000);
-
-    if (state.recognition) {
-        try { state.recognition.start(); } catch (e) {}
-    }
-}
-
-function stopRecordingIfActive(openConfirm = false) {
-    if (!state.isRecording) return;
-    state.isRecording = false;
-    clearInterval(state.timerInterval);
-
-    if (state.recognition) {
-        try { state.recognition.stop(); } catch (e) {}
-    }
-
-    const btn = document.getElementById('btn-record');
-    btn.classList.add('bg-amber-500', 'hover:bg-amber-600', 'border-amber-200', 'text-slate-900');
-    btn.classList.remove('bg-red-500', 'hover:bg-red-600', 'border-red-200', 'text-white', 'recording-pulse');
-    document.getElementById('record-icon').className = 'fa-solid fa-microphone text-4xl mb-1';
-    document.getElementById('record-label').textContent = 'Registra';
-    document.getElementById('wave-container').classList.add('hidden');
-    document.getElementById('wave-container').classList.remove('flex');
-
-    if (openConfirm) {
-        if (state.currentTranscript.length > 5) {
-            processTranscriptAndShowForm(state.currentTranscript);
-        } else {
-            showToast('Nessuna voce rilevata. Riprova o usa la simulazione.', 'warning');
-        }
-    }
-}
-
-function updateTimerDisplay() {
-    const m = String(Math.floor(state.secondsElapsed / 60)).padStart(2, '0');
-    const s = String(state.secondsElapsed % 60).padStart(2, '0');
-    document.getElementById('record-timer').textContent = `${m}:${s}`;
-}
-
-function simulateVoiceReport() {
-    stopRecordingIfActive(false);
-    const samples = [
-        "Oggi sono arrivato in via Roma 12 alle otto e ho finito alle sedici e trenta. Ho posato il cartongesso sulla parete nord e dato la prima mano di stucco.",
-        "Ciao, oggi alla scuola media di Ovada ho iniziato alle 07:30 e finito alle 16:00. Sistemato i battiscopa nel corridoio e pulito l'area lavoro.",
-        "Capannone Serravalle dalle 8 e mezza alle 17. Completato il montaggio dei pannelli laterali e verificato i fissaggi.",
-        "Oggi sono stato a Novi Ligure dalle 08:00 alle 16:30. Ho iniziato la tinteggiatura del vano scale."
-    ];
-    const text = samples[Math.floor(Math.random() * samples.length)];
-    document.getElementById('live-transcript-box').classList.remove('hidden');
-    document.getElementById('live-transcript-text').textContent = text;
-    showToast('Vocale di esempio simulato!', 'info');
-    processTranscriptAndShowForm(text);
-}
 
 // ==========================================
 // PARSING TESTO VOCALE
