@@ -455,91 +455,76 @@ function initSpeechRecognition() {
     recognition.continuous = false;
     recognition.interimResults = true;
 
-    let finalSegments = [];
-    let lastInterim = '';
+    let sessionId = 0;
+    let lastCommittedText = '';
 
-    const collapseRepeatedPhrases = (input) => {
-        const clean = input.replace(/\s+/g, ' ').trim();
-        if (!clean) return '';
+    const normalizeForCompare = (str) =>
+        str.toLowerCase().replace(/[.,!?;:'"()]/g, ' ').replace(/\s+/g, ' ').trim();
 
-        // Rimuove ripetizioni consecutive di parole identiche ("Oggi Oggi" -> "Oggi")
-        const words = clean.split(' ');
-        const dedupWords = [];
-        for (const w of words) {
-            if (dedupWords.length === 0 || dedupWords[dedupWords.length - 1].toLowerCase() !== w.toLowerCase()) {
-                dedupWords.push(w);
+    const stripOverlap = (prev, next) => {
+        if (!prev) return next.trim();
+        const pNorm = normalizeForCompare(prev);
+        const nNorm = normalizeForCompare(next);
+        if (!nNorm) return prev.trim();
+
+        // Se next contiene già tutta la frase precedente, usa next (caso tipico Android)
+        if (nNorm.startsWith(pNorm)) return next.trim();
+        // Se next è già dentro prev, non aggiungere nulla
+        if (pNorm.endsWith(nNorm)) return prev.trim();
+
+        // Cerca sovrapposizione tra coda di prev e testa di next (da 8 parole a 1)
+        const pWords = prev.trim().split(/\s+/);
+        const nWords = next.trim().split(/\s+/);
+        const maxK = Math.min(8, pWords.length, nWords.length);
+
+        for (let k = maxK; k >= 1; k--) {
+            const tail = normalizeForCompare(pWords.slice(-k).join(' '));
+            const head = normalizeForCompare(nWords.slice(0, k).join(' '));
+            if (tail && tail === head) {
+                return (prev.trim() + ' ' + nWords.slice(k).join(' ')).trim();
             }
         }
-
-        // Rimuove prefissi/frasi ripetute che si sovrappongono ("ho lavorato dalle ho lavorato dalle 8:00")
-        let result = dedupWords.join(' ');
-        const tokens = result.split(' ');
-        const out = [];
-        for (let i = 0; i < tokens.length; i++) {
-            out.push(tokens[i]);
-            // Se la finestra appena aggiunta ripete esattamente la precedente di 2..6 parole, la taglia
-            for (let len = 6; len >= 2; len--) {
-                if (out.length >= len * 2) {
-                    const prev = out.slice(out.length - len * 2, out.length - len).join(' ').toLowerCase();
-                    const curr = out.slice(out.length - len).join(' ').toLowerCase();
-                    if (prev === curr) {
-                        out.splice(out.length - len, len);
-                        break;
-                    }
-                }
-            }
-        }
-        return out.join(' ').trim();
+        return (prev.trim() + ' ' + next.trim()).trim();
     };
 
     recognition.onstart = () => {
-        finalSegments = [];
-        lastInterim = '';
+        sessionId++;
+        lastCommittedText = '';
+        state.currentTranscript = '';
     };
 
     recognition.onresult = (event) => {
-        let interimCandidate = '';
+        const currentSession = sessionId;
+        if (currentSession !== sessionId) return;
 
+        let finalPart = '';
+        let interimPart = '';
+
+        // Ricostruisce da event.resultIndex evitando doppioni interni
         for (let i = event.resultIndex; i < event.results.length; i++) {
             const res = event.results[i];
-            const text = (res[0] && res[0].transcript ? res[0].transcript : '').trim();
-            if (!text) continue;
+            const txt = (res[0] && res[0].transcript ? res[0].transcript : '').trim();
+            if (!txt) continue;
 
             if (res.isFinal) {
-                const prev = finalSegments[finalSegments.length - 1] || '';
-                const textLower = text.toLowerCase();
-                const prevLower = prev.toLowerCase();
-
-                // Se il nuovo segmento finale è una versione estesa del precedente, sostituisce l'ultimo
-                if (prev && textLower.startsWith(prevLower)) {
-                    finalSegments[finalSegments.length - 1] = text;
-                } else if (!prev || !prevLower.endsWith(textLower)) {
-                    finalSegments.push(text);
-                }
-                lastInterim = '';
+                finalPart = stripOverlap(finalPart, txt);
             } else {
-                interimCandidate = text;
+                interimPart = stripOverlap(interimPart, txt);
             }
         }
 
-        const baseFinal = finalSegments.join(' ').trim();
-        let combined = baseFinal;
-
-        if (interimCandidate) {
-            const baseLower = baseFinal.toLowerCase();
-            const interLower = interimCandidate.toLowerCase();
-            if (baseFinal && interLower.startsWith(baseLower)) {
-                // Su Android Chrome interim spesso contiene già tutto il finale
-                combined = interimCandidate;
-            } else if (!baseFinal || !baseLower.endsWith(interLower)) {
-                combined = (baseFinal + ' ' + interimCandidate).trim();
-            }
-            lastInterim = interimCandidate;
-        } else if (lastInterim && !baseFinal) {
-            combined = lastInterim;
+        if (finalPart) {
+            lastCommittedText = stripOverlap(lastCommittedText, finalPart);
         }
 
-        state.currentTranscript = collapseRepeatedPhrases(combined);
+        const displayText = interimPart
+            ? stripOverlap(lastCommittedText, interimPart)
+            : lastCommittedText;
+
+        // Ultimo giro di pulizia per parole ripetute attaccate ("Oggi Oggi")
+        const cleaned = displayText.replace(/\b(\w+)(\s+\1\b)+/gi, '$1').replace(/\s+/g, ' ').trim();
+
+        state.currentTranscript = cleaned;
         document.getElementById('live-transcript-text').textContent = state.currentTranscript || 'In ascolto...';
     };
 
