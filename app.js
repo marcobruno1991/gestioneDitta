@@ -1,10 +1,10 @@
 // ==========================================
 // CONFIGURAZIONE E DATI DI ESEMPIO
 // ==========================================
-const GAS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbzSlyPTAzLWSVrEGn6a-nmxnDER8HVJmQ52iN4oupWmAkP3jvk0yxXxLdJnqua0Xr8NxQ/exec';
 const STORAGE_KEY = 'cantierevoce_reports_v1';
 const CANTIERI_STORAGE_KEY = 'cantierevoce_cantieri_v1';
 const MASTER_PIN = '0000';
+const GAS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbzSlyPTAzLWSVrEGn6a-nmxnDER8HVJmQ52iN4oupWmAkP3jvk0yxXxLdJnqua0Xr8NxQ/exec';
 
 const DEFAULT_CANTIERI = [
     'Scuola Media Ovada',
@@ -13,7 +13,7 @@ const DEFAULT_CANTIERI = [
     'Piazza Garibaldi - Alessandria'
 ];
 
-const DEFAULT_OPERAI = [
+const OPERAI = [
     { name: 'Marco Rossi', initials: 'MR', role: 'worker', color: 'bg-blue-100 text-blue-700', pin: '1111' },
     { name: 'Luca Bianchi', initials: 'LB', role: 'worker', color: 'bg-emerald-100 text-emerald-700', pin: '2222' },
     { name: 'Giuseppe Verdi', initials: 'GV', role: 'worker', color: 'bg-purple-100 text-purple-700', pin: '3333' },
@@ -45,7 +45,7 @@ const INITIAL_REPORTS = [
         ore_totali: 9.0,
         cantiere: 'Scuola Media Ovada',
         lavori_svolti: 'Demolizione tramezzi primo piano e carico macerie nel cassone.',
-        trascrizione_originale: 'Oggi alla Scuola Media di Ovada ho iniziato alle sette e mezza e finito alle sedici e mezza.'
+        trascrizione_originale: 'Oggi alla Scuola Media di Ovada ho iniziato alle sette e mezza e finito alle sedici e mezza. Ho demolito i tramezzi al primo piano e caricato le macerie.'
     },
     {
         id: 'rep-102',
@@ -56,17 +56,39 @@ const INITIAL_REPORTS = [
         ore_totali: 9.0,
         cantiere: 'Capannone Serravalle',
         lavori_svolti: 'Posa guaina bituminosa copertura lato est e sigillatura lucernari.',
-        trascrizione_originale: 'Capannone Serravalle dalle 8 alle 17, posa guaina lato est.'
+        trascrizione_originale: 'Ciao, sono al capannone a Serravalle. Entrato alle 8, uscito alle 17. Fatto la posa della guaina lato est e sigillato i lucernari.'
+    },
+    {
+        id: 'rep-103',
+        data: getYesterdayISO(),
+        operaio: 'Giuseppe Verdi',
+        ora_inizio: '08:00',
+        ora_fine: '16:00',
+        ore_totali: 8.0,
+        cantiere: 'Via Roma 12 - Genova',
+        lavori_svolti: 'Rasatura pareti soggiorno e preparazione fondi per tinteggiatura.',
+        trascrizione_originale: 'Ieri in via Roma 12 dalle otto alle quattro. Rasatura delle pareti del soggiorno e preparazione dei fondi.'
+    },
+    {
+        id: 'rep-104',
+        data: getYesterdayISO(),
+        operaio: 'Matteo Conti',
+        ora_inizio: '07:30',
+        ora_fine: '15:30',
+        ore_totali: 8.0,
+        cantiere: 'Piazza Garibaldi - Alessandria',
+        lavori_svolti: 'Montaggio ponteggio facciata principale e posizionamento rete antipolvere.',
+        trascrizione_originale: 'Alessandria piazza Garibaldi, dalle sette e mezza alle tre e mezza. Montato il ponteggio sulla facciata e messo la rete.'
     }
 ];
 
 let state = {
     role: null,
     currentUser: null,
-    users: [...DEFAULT_OPERAI],
-    masterPin: MASTER_PIN,
     reports: [],
     cantieri: [],
+    users: [...OPERAI],
+    masterPin: MASTER_PIN,
     isRecording: false,
     timerInterval: null,
     secondsElapsed: 0,
@@ -86,18 +108,49 @@ document.addEventListener('DOMContentLoaded', async () => {
     await syncFromGoogleSheets();
 });
 
-function loadCantieri() {
-    const raw = localStorage.getItem(CANTIERI_STORAGE_KEY);
-    if (raw) {
-        try {
-            const parsed = JSON.parse(raw);
-            state.cantieri = Array.isArray(parsed) && parsed.length > 0 ? parsed : [...DEFAULT_CANTIERI];
-        } catch (e) {
-            state.cantieri = [...DEFAULT_CANTIERI];
+async function syncFromGoogleSheets() {
+    if (!GAS_WEBAPP_URL) return;
+    try {
+        const res = await fetch(GAS_WEBAPP_URL, { method: 'GET' });
+        const data = await res.json();
+        if (data.status !== 'ok') return;
+
+        if (Array.isArray(data.utenti) && data.utenti.length > 0) {
+            const master = data.utenti.find((u) => u.role === 'master');
+            if (master && master.pin) state.masterPin = master.pin;
+            const workers = data.utenti.filter((u) => u.role !== 'master');
+            if (workers.length > 0) state.users = workers;
         }
-    } else {
-        state.cantieri = [...DEFAULT_CANTIERI];
-        saveCantieriToStorage();
+        if (Array.isArray(data.cantieri) && data.cantieri.length > 0) {
+            state.cantieri = data.cantieri;
+            saveCantieriToStorage();
+        }
+        if (Array.isArray(data.reports)) {
+            state.reports = data.reports;
+            saveReportsToStorage();
+        }
+        populateStaticUI();
+        if (state.role === 'master') renderMasterView();
+        if (state.role === 'worker') {
+            updateWorkerTodayStatus();
+            renderWorkerHistory();
+        }
+    } catch (e) {
+        console.warn('Sync GET fallita, uso dati locali:', e);
+    }
+}
+
+async function postToGoogleSheets(payload) {
+    if (!GAS_WEBAPP_URL) return;
+    try {
+        await fetch(GAS_WEBAPP_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(payload)
+        });
+    } catch (e) {
+        console.warn('Sync POST fallita:', e);
     }
 }
 
@@ -109,8 +162,7 @@ function loadReports() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
         try {
-            const parsed = JSON.parse(raw);
-            state.reports = Array.isArray(parsed) ? parsed : [...INITIAL_REPORTS];
+            state.reports = JSON.parse(raw);
         } catch (e) {
             state.reports = [...INITIAL_REPORTS];
         }
@@ -124,69 +176,12 @@ function saveReportsToStorage() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.reports));
 }
 
-async function syncFromGoogleSheets() {
-    if (!GAS_WEBAPP_URL || !GAS_WEBAPP_URL.startsWith('https://')) return;
-    try {
-        const res = await fetch(GAS_WEBAPP_URL, { method: 'GET', cache: 'no-store' });
-        const data = await res.json();
-        if (!data || data.status !== 'ok') return;
-
-        if (Array.isArray(data.utenti) && data.utenti.length > 0) {
-            const masterUser = data.utenti.find((u) => u.role === 'master');
-            if (masterUser && masterUser.pin) {
-                state.masterPin = String(masterUser.pin).padStart(4, '0');
-            }
-            const workers = data.utenti.filter((u) => u.role !== 'master');
-            if (workers.length > 0) {
-                state.users = workers;
-            }
-        }
-
-        if (Array.isArray(data.cantieri) && data.cantieri.length > 0) {
-            state.cantieri = data.cantieri;
-            saveCantieriToStorage();
-        }
-
-        if (Array.isArray(data.reports)) {
-            state.reports = data.reports;
-            saveReportsToStorage();
-        }
-
-        populateStaticUI();
-        if (state.role === 'master') renderMasterView();
-        if (state.role === 'worker') {
-            renderWorkerHistory();
-            updateWorkerTodayStatus();
-        }
-        showToast('Dati aggiornati da Google Sheets!', 'success');
-    } catch (err) {
-        console.warn('Sync Google Sheets non riuscito, uso dati locali:', err);
-        showToast('Modalità offline (dati locali)', 'info');
-    }
-}
-
-async function postToGoogleSheets(payload) {
-    if (!GAS_WEBAPP_URL || !GAS_WEBAPP_URL.startsWith('https://')) return;
-    try {
-        await fetch(GAS_WEBAPP_URL, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify(payload)
-        });
-    } catch (err) {
-        console.warn('Invio POST Google Sheets fallito:', err);
-    }
-}
-
 function resetDemoData() {
-    state.users = [...DEFAULT_OPERAI];
-    state.masterPin = MASTER_PIN;
     state.reports = [...INITIAL_REPORTS];
     state.cantieri = [...DEFAULT_CANTIERI];
     saveReportsToStorage();
     saveCantieriToStorage();
-    populateStaticUI();
+    refreshCantieriUI();
     showToast('Dati e cantieri di esempio ripristinati', 'info');
 }
 
@@ -198,44 +193,10 @@ function updateTodayLabel() {
 // ==========================================
 // UI STATICA E GESTIONE CANTIERI
 // ==========================================
-function populateStaticUI() {
-    const loginList = document.getElementById('workers-login-list');
-    loginList.innerHTML = state.users
-        .map(
-            (op) => `
-        <button onclick="openPinModal('worker', '${escapeHtml(op.name)}')" class="w-full bg-white hover:bg-slate-50 active:scale-[0.99] transition p-3.5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-            <div class="flex items-center gap-3 text-left">
-                <div class="w-10 h-10 rounded-xl ${op.color || 'bg-blue-100 text-blue-700'} flex items-center justify-center font-bold text-sm">
-                    ${escapeHtml(op.initials || op.name.slice(0, 2).toUpperCase())}
-                </div>
-                <div>
-                    <div class="font-bold text-sm text-slate-900 flex items-center gap-1.5">
-                        <span>${escapeHtml(op.name)}</span>
-                        <i class="fa-solid fa-lock text-[10px] text-slate-400"></i>
-                    </div>
-                    <div class="text-[11px] text-slate-500">Operaio • Protetto da PIN</div>
-                </div>
-            </div>
-            <i class="fa-solid fa-chevron-right text-slate-300"></i>
-        </button>
-    `
-        )
-        .join('');
-
-    const filterOperaio = document.getElementById('filter-operaio');
-    const prevOp = filterOperaio.value;
-    filterOperaio.innerHTML =
-        `<option value="">Tutti gli operai</option>` +
-        state.users.map((o) => `<option value="${escapeHtml(o.name)}">${escapeHtml(o.name)}</option>`).join('');
-    if (state.users.some((o) => o.name === prevOp)) filterOperaio.value = prevOp;
-
-    refreshCantieriUI();
-}
-
 function refreshCantieriUI() {
     const datalist = document.getElementById('cantieri-datalist');
     if (datalist) {
-        datalist.innerHTML = state.cantieri.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('');
+        datalist.innerHTML = state.cantieri.map((c) => `<option value="${c}"></option>`).join('');
     }
 
     const filterCantiere = document.getElementById('filter-cantiere');
@@ -244,7 +205,7 @@ function refreshCantieriUI() {
         const allSites = [...new Set([...state.cantieri, ...state.reports.map((r) => r.cantiere).filter(Boolean)])];
         filterCantiere.innerHTML =
             `<option value="">Tutti i cantieri</option>` +
-            allSites.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+            allSites.map((c) => `<option value="${c}">${c}</option>`).join('');
         if (allSites.includes(prev)) filterCantiere.value = prev;
     }
 
@@ -254,13 +215,13 @@ function refreshCantieriUI() {
     const listEl = document.getElementById('master-cantieri-list');
     if (listEl) {
         if (state.cantieri.length === 0) {
-            listEl.innerHTML = `<p class="text-[11px] text-slate-400 italic">Nessun cantiere in elenco.</p>`;
+            listEl.innerHTML = `<p class="text-[11px] text-slate-400 italic">Nessun cantiere in elenco. Aggiungine uno qui sopra.</p>`;
         } else {
             listEl.innerHTML = state.cantieri
                 .map(
                     (c, idx) => `
                 <span class="inline-flex items-center gap-1.5 bg-slate-100 border border-slate-200 text-slate-800 text-xs font-semibold pl-2.5 pr-1.5 py-1 rounded-full">
-                    <span>${escapeHtml(c)}</span>
+                    <span>${c}</span>
                     <button type="button" onclick="removeCantiere(${idx})" title="Rimuovi cantiere" class="w-4 h-4 rounded-full hover:bg-red-100 text-slate-400 hover:text-red-600 flex items-center justify-center transition">
                         <i class="fa-solid fa-xmark text-[10px]"></i>
                     </button>
@@ -277,47 +238,91 @@ function refreshCantieriUI() {
 function toggleCantieriPanel() {
     const body = document.getElementById('cantieri-panel-body');
     const chev = document.getElementById('cantieri-panel-chev');
-    body.classList.toggle('hidden');
-    chev.classList.toggle('rotate-180');
+    if (body.classList.contains('hidden')) {
+        body.classList.remove('hidden');
+        chev.classList.add('rotate-180');
+    } else {
+        body.classList.add('hidden');
+        chev.classList.remove('rotate-180');
+    }
 }
 
-async function addCantiere() {
+function addCantiere() {
     const input = document.getElementById('new-cantiere-input');
     const name = input.value.trim();
     if (!name) {
-        showToast('Inserisci il nome del cantiere', 'warning');
+        showToast('Inserisci il nome del cantiere o del paese', 'warning');
         return;
     }
-    if (state.cantieri.some((c) => c.toLowerCase() === name.toLowerCase())) {
-        showToast('Questo cantiere è già presente', 'warning');
+    const exists = state.cantieri.some((c) => c.toLowerCase() === name.toLowerCase());
+    if (exists) {
+        showToast('Questo cantiere è già presente in elenco', 'warning');
         return;
     }
     state.cantieri.push(name);
     saveCantieriToStorage();
     input.value = '';
     refreshCantieriUI();
-    await postToGoogleSheets({ action: 'add_cantiere', name });
+    postToGoogleSheets({ action: 'add_cantiere', name });
     showToast(`Cantiere "${name}" aggiunto!`, 'success');
 }
 
-async function removeCantiere(index) {
+function removeCantiere(index) {
     const removed = state.cantieri.splice(index, 1)[0];
     saveCantieriToStorage();
     refreshCantieriUI();
-    await postToGoogleSheets({ action: 'remove_cantiere', name: removed });
+    postToGoogleSheets({ action: 'remove_cantiere', name: removed });
     showToast(`Cantiere "${removed}" rimosso`, 'info');
+}
+
+function populateStaticUI() {
+    const loginList = document.getElementById('workers-login-list');
+    const workers = state.users && state.users.length ? state.users : OPERAI;
+    loginList.innerHTML = workers
+        .map(
+            (op) => `
+        <button onclick="openPinModal('worker', '${op.name}')" class="w-full bg-white hover:bg-slate-50 active:scale-[0.99] transition p-3.5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+            <div class="flex items-center gap-3 text-left">
+                <div class="w-10 h-10 rounded-xl ${op.color} flex items-center justify-center font-bold text-sm">
+                    ${op.initials}
+                </div>
+                <div>
+                    <div class="font-bold text-sm text-slate-900 flex items-center gap-1.5">
+                        <span>${op.name}</span>
+                        <i class="fa-solid fa-lock text-[10px] text-slate-400"></i>
+                    </div>
+                    <div class="text-[11px] text-slate-500">Operaio • Protetto da PIN</div>
+                </div>
+            </div>
+            <i class="fa-solid fa-chevron-right text-slate-300"></i>
+        </button>
+    `
+        )
+        .join('');
+
+    const filterOperaio = document.getElementById('filter-operaio');
+    filterOperaio.innerHTML =
+        `<option value="">Tutti gli operai</option>` + workers.map((o) => `<option value="${o.name}">${o.name}</option>`).join('');
+
+    refreshCantieriUI();
 }
 
 // ==========================================
 // GESTIONE PIN DI ACCESSO
 // ==========================================
-let pinState = { role: null, name: null, expectedPin: '', entered: '' };
+let pinState = {
+    role: null,
+    name: null,
+    expectedPin: '',
+    entered: ''
+};
 
 function openPinModal(role, name) {
     let expected = state.masterPin || MASTER_PIN;
     if (role === 'worker') {
-        const op = state.users.find((o) => o.name === name);
-        expected = op ? String(op.pin).padStart(4, '0') : '1111';
+        const pool = state.users && state.users.length ? state.users : OPERAI;
+        const op = pool.find((o) => o.name === name);
+        expected = op ? op.pin : '1234';
     }
     pinState = { role, name, expectedPin: expected, entered: '' };
 
@@ -405,7 +410,7 @@ function loginAs(role, name) {
 }
 
 function appLogout() {
-    stopRecordingIfActive(false);
+    stopRecordingIfActive();
     state.role = null;
     state.currentUser = null;
 
@@ -429,7 +434,7 @@ function switchWorkerTab(tab) {
         tabRecord.className = 'flex flex-col items-center gap-1 py-1 px-4 text-amber-600 font-bold transition';
         tabHistory.className = 'flex flex-col items-center gap-1 py-1 px-4 text-slate-400 font-medium transition';
     } else {
-        stopRecordingIfActive(false);
+        stopRecordingIfActive();
         document.getElementById('view-worker-record').classList.add('hidden');
         document.getElementById('view-worker-history').classList.remove('hidden');
         tabHistory.className = 'flex flex-col items-center gap-1 py-1 px-4 text-amber-600 font-bold transition';
@@ -452,72 +457,37 @@ function updateWorkerTodayStatus() {
 }
 
 // ==========================================
-// REGISTRAZIONE VOCALE (ANTI-RIPETIZIONE)
+// REGISTRAZIONE VOCALE (WEB SPEECH API)
 // ==========================================
-function dedupeAdjacentPhrases(text) {
-    const clean = String(text || '').replace(/\s+/g, ' ').trim();
-    if (!clean) return '';
-
-    const words = clean.split(' ');
-    const outWords = [];
-    for (const w of words) {
-        const prev = outWords[outWords.length - 1];
-        if (!prev || prev.toLowerCase() !== w.toLowerCase()) {
-            outWords.push(w);
-        }
-    }
-
-    for (let len = 8; len >= 2; len--) {
-        let i = 0;
-        while (i + len * 2 <= outWords.length) {
-            const first = outWords.slice(i, i + len).join(' ').toLowerCase();
-            const second = outWords.slice(i + len, i + len * 2).join(' ').toLowerCase();
-            if (first === second) {
-                outWords.splice(i + len, len);
-            } else {
-                i++;
-            }
-        }
-    }
-
-    return outWords.join(' ').trim();
-}
-
 function initSpeechRecognition() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
         document.getElementById('speech-support-warning').classList.remove('hidden');
         return;
     }
-
     const recognition = new SpeechRecognition();
     recognition.lang = 'it-IT';
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = true;
 
     recognition.onresult = (event) => {
-        const lastIdx = event.results.length - 1;
-        const rawLast = event.results[lastIdx]?.[0]?.transcript || '';
-
-        let finalCommitted = '';
-        for (let i = 0; i < lastIdx; i++) {
+        let finalStr = '';
+        let interimStr = '';
+        for (let i = 0; i < event.results.length; i++) {
             if (event.results[i].isFinal) {
-                const seg = (event.results[i][0]?.transcript || '').trim();
-                if (seg && !rawLast.toLowerCase().includes(seg.toLowerCase())) {
-                    finalCommitted += seg + ' ';
-                }
+                finalStr += event.results[i][0].transcript + ' ';
+            } else {
+                interimStr += event.results[i][0].transcript;
             }
         }
-
-        const cleaned = dedupeAdjacentPhrases(`${finalCommitted} ${rawLast}`.trim());
-        state.currentTranscript = cleaned;
-        document.getElementById('live-transcript-text').textContent = cleaned || 'In ascolto...';
+        state.currentTranscript = (finalStr + interimStr).trim();
+        document.getElementById('live-transcript-text').textContent = state.currentTranscript || 'In ascolto...';
     };
 
     recognition.onerror = (event) => {
         if (event.error === 'not-allowed') {
-            showToast('Permesso microfono negato. Usa la simulazione.', 'error');
-            stopRecordingIfActive(false);
+            showToast('Permesso microfono negato. Usa il pulsante di simulazione.', 'error');
+            stopRecordingIfActive();
         }
     };
 
@@ -549,7 +519,6 @@ function startRecording() {
     document.getElementById('confirm-card').classList.add('hidden');
 
     updateTimerDisplay();
-    clearInterval(state.timerInterval);
     state.timerInterval = setInterval(() => {
         state.secondsElapsed++;
         updateTimerDisplay();
@@ -559,7 +528,7 @@ function startRecording() {
         try {
             state.recognition.start();
         } catch (e) {
-            console.warn('Speech start error:', e);
+            console.warn(e);
         }
     }
 }
@@ -584,7 +553,7 @@ function stopRecordingIfActive(openConfirm = false) {
     document.getElementById('wave-container').classList.remove('flex');
 
     if (openConfirm) {
-        if (state.currentTranscript.length > 3) {
+        if (state.currentTranscript.length > 5) {
             processTranscriptAndShowForm(state.currentTranscript);
         } else {
             showToast('Nessuna voce rilevata. Riprova o usa la simulazione.', 'warning');
@@ -601,9 +570,10 @@ function updateTimerDisplay() {
 function simulateVoiceReport() {
     stopRecordingIfActive(false);
     const samples = [
-        'Oggi sono arrivato in via Roma 12 alle 08:00 e ho finito alle 16:30. Ho posato il cartongesso sulla parete nord.',
-        'Ciao, oggi alla scuola media di Ovada ho iniziato alle 07:30 e finito alle 16:00. Sistemato i battiscopa.',
-        'Capannone Serravalle dalle 08:30 alle 17:00. Completato il montaggio dei pannelli laterali.'
+        'Oggi sono arrivato in via Roma 12 alle otto e ho finito alle sedici e trenta. Ho posato il cartongesso sulla parete nord e dato la prima mano di stucco.',
+        "Ciao, oggi alla scuola media di Ovada ho iniziato alle 07:30 e finito alle 16:00. Sistemato i battiscopa nel corridoio e pulito l'area lavoro.",
+        'Capannone Serravalle dalle 8 e mezza alle 17. Completato il montaggio dei pannelli laterali e verificato i fissaggi.',
+        'Oggi sono stato a Novi Ligure dalle 08:00 alle 16:30. Ho iniziato la tinteggiatura del vano scale.'
     ];
     const text = samples[Math.floor(Math.random() * samples.length)];
     document.getElementById('live-transcript-box').classList.remove('hidden');
@@ -613,7 +583,7 @@ function simulateVoiceReport() {
 }
 
 // ==========================================
-// PARSING E SALVATAGGIO REPORT
+// PARSING AUTOMATICO DEL TESTO
 // ==========================================
 function capitalizeSiteName(str) {
     return str
@@ -626,14 +596,38 @@ function capitalizeSiteName(str) {
 
 function extractCantiereFromText(text) {
     const lower = text.toLowerCase();
+
     for (const site of state.cantieri) {
         const siteLower = site.toLowerCase();
-        if (lower.includes(siteLower)) return { value: site, isNew: false };
+        if (lower.includes(siteLower)) {
+            return { value: site, isNew: false };
+        }
+        const tokens = siteLower
+            .split(/[\s,\-]+/)
+            .filter((t) => t.length >= 4 && !['via', 'piazza', 'corso', 'viale', 'cantiere', 'scuola', 'media'].includes(t));
+        if (tokens.some((t) => lower.includes(t))) {
+            return { value: site, isNew: false };
+        }
     }
-    const match = text.match(/(?:cantiere|in\s+via|presso|a|al|alla)\s+([a-zàèéìòù0-9\s'-]{3,40}?)(?=\s+(?:dalle|alle|ho|finito|iniziato)|[,.]|$)/i);
-    if (match && match[1]) {
-        return { value: capitalizeSiteName(match[1]), isNew: true };
+
+    const patterns = [
+        /(?:cantiere\s+(?:di|a|in|del|della|dei|degli|sul|sulla)?\s*)([a-zàèéìòù0-9\s']+?)(?=\s+(?:dalle|alle|ho|abbiamo|per|e|con|il|lo|la|fino|iniziato|finito|entrato|uscito)|[,.]|$)/i,
+        /(?:sono\s+stato\s+(?:a|in|al|alla)|lavorato\s+(?:a|in|al|alla)|andato\s+(?:a|in|al|alla)|presso|in\s+via)\s+([a-zàèéìòù0-9\s']+?)(?=\s+(?:dalle|alle|ho|abbiamo|per|e|con|fino|iniziato|finito|entrato|uscito)|[,.]|$)/i
+    ];
+
+    for (const regex of patterns) {
+        const match = text.match(regex);
+        if (match && match[1]) {
+            let candidate = match[1].trim();
+            if (match[0].toLowerCase().startsWith('in via') && !candidate.toLowerCase().startsWith('via')) {
+                candidate = 'Via ' + candidate;
+            }
+            if (candidate.length >= 2 && candidate.length <= 45) {
+                return { value: capitalizeSiteName(candidate), isNew: true };
+            }
+        }
     }
+
     return { value: '', isNew: false };
 }
 
@@ -642,28 +636,75 @@ function checkNewCantiereHint() {
     const hint = document.getElementById('new-cantiere-hint');
     if (!input || !hint) return;
     const val = input.value.trim();
-    if (!val) return hint.classList.add('hidden');
+    if (!val) {
+        hint.classList.add('hidden');
+        return;
+    }
     const inList = state.cantieri.some((c) => c.toLowerCase() === val.toLowerCase());
-    hint.classList.toggle('hidden', inList);
+    if (!inList) {
+        hint.classList.remove('hidden');
+    } else {
+        hint.classList.add('hidden');
+    }
 }
 
 function parseVoiceText(text) {
+    const lower = text.toLowerCase();
     const siteResult = extractCantiereFromText(text);
-    const timeMatches = [...text.matchAll(/\b([0-2]?\d)[:.]([0-5]\d)\b/g)].map(
-        (m) => `${m[1].padStart(2, '0')}:${m[2]}`
-    );
+
+    const normalized = lower
+        .replace(/\bsette e mezza\b/g, '07:30')
+        .replace(/\botto e mezza\b/g, '08:30')
+        .replace(/\bnove e mezza\b/g, '09:30')
+        .replace(/\bsedici e trenta\b/g, '16:30')
+        .replace(/\bsedici e mezza\b/g, '16:30')
+        .replace(/\bdiciassette e mezza\b/g, '17:30')
+        .replace(/\bquattro e mezza\b/g, '16:30')
+        .replace(/\bsette\b/g, '07:00')
+        .replace(/\botto\b/g, '08:00')
+        .replace(/\bnove\b/g, '09:00')
+        .replace(/\bsedici\b/g, '16:00')
+        .replace(/\bdiciassette\b/g, '17:00')
+        .replace(/\bquattro\b/g, '16:00')
+        .replace(/\bcinque\b/g, '17:00')
+        .replace(/\b8 e mezza\b/g, '08:30');
+
+    const timeRegex = /\b([0-2]?\d)[:.]([0-5]\d)\b/g;
+    const foundTimes = [...normalized.matchAll(timeRegex)].map((m) => {
+        const hh = m[1].padStart(2, '0');
+        return `${hh}:${m[2]}`;
+    });
+
+    let oraInizio = foundTimes[0] || '08:00';
+    let oraFine = foundTimes[1] || '16:30';
+
+    if (foundTimes.length < 2) {
+        const singleHours = [...normalized.matchAll(/\balle\s+(\d{1,2})\b/g)].map(
+            (m) => `${m[1].padStart(2, '0')}:00`
+        );
+        if (singleHours[0]) oraInizio = singleHours[0];
+        if (singleHours[1]) oraFine = singleHours[1];
+    }
+
+    let lavori = text;
+    const splitDot = text.split('.');
+    if (splitDot.length > 1 && splitDot[1].trim().length > 5) {
+        lavori = splitDot.slice(1).join('. ').trim();
+    }
+
     return {
         data: getTodayISO(),
-        ora_inizio: timeMatches[0] || '08:00',
-        ora_fine: timeMatches[1] || '16:30',
+        ora_inizio: oraInizio,
+        ora_fine: oraFine,
         cantiere: siteResult.value,
-        lavori_svolti: text,
+        lavori_svolti: lavori,
         trascrizione_originale: text
     };
 }
 
 function processTranscriptAndShowForm(text) {
     const parsed = parseVoiceText(text);
+
     document.getElementById('form-data').value = parsed.data;
     document.getElementById('form-inizio').value = parsed.ora_inizio;
     document.getElementById('form-fine').value = parsed.ora_fine;
@@ -681,12 +722,16 @@ function calculateHours(startStr, endStr) {
     if (!startStr || !endStr) return 0;
     const [sh, sm] = startStr.split(':').map(Number);
     const [eh, em] = endStr.split(':').map(Number);
-    const diff = eh * 60 + em - (sh * 60 + sm);
-    return diff > 0 ? Math.round((diff / 60) * 10) / 10 : 0;
+    const startMin = sh * 60 + sm;
+    const endMin = eh * 60 + em;
+    if (endMin <= startMin) return 0;
+    return Math.round(((endMin - startMin) / 60) * 10) / 10;
 }
 
 function updateCalculatedHours() {
-    const h = calculateHours(document.getElementById('form-inizio').value, document.getElementById('form-fine').value);
+    const s = document.getElementById('form-inizio').value;
+    const e = document.getElementById('form-fine').value;
+    const h = calculateHours(s, e);
     document.getElementById('calc-hours-badge').textContent = `${h.toFixed(1)} h`;
 }
 
@@ -696,7 +741,7 @@ function cancelConfirm() {
     document.getElementById('record-timer').textContent = '00:00';
 }
 
-async function saveReport(event) {
+function saveReport(event) {
     event.preventDefault();
     const start = document.getElementById('form-inizio').value;
     const end = document.getElementById('form-fine').value;
@@ -722,7 +767,7 @@ async function saveReport(event) {
     state.reports.unshift(newReport);
     saveReportsToStorage();
     refreshCantieriUI();
-    await postToGoogleSheets({ action: 'add_report', report: newReport });
+    postToGoogleSheets({ action: 'add_report', report: newReport });
 
     cancelConfirm();
     updateWorkerTodayStatus();
@@ -735,10 +780,15 @@ async function saveReport(event) {
 function renderWorkerHistory() {
     const list = state.reports.filter((r) => r.operaio === state.currentUser);
     document.getElementById('worker-history-count').textContent = list.length;
-    const container = document.getElementById('worker-reports-list');
 
+    const container = document.getElementById('worker-reports-list');
     if (list.length === 0) {
-        container.innerHTML = `<div class="text-center py-12 bg-white rounded-2xl border border-dashed border-slate-300 text-xs text-slate-400">Nessun rapporto ancora.</div>`;
+        container.innerHTML = `
+            <div class="text-center py-12 bg-white rounded-2xl border border-dashed border-slate-300">
+                <i class="fa-solid fa-folder-open text-3xl text-slate-300 mb-2"></i>
+                <p class="text-sm font-semibold text-slate-500">Nessun rapporto ancora</p>
+                <p class="text-xs text-slate-400">Vai su "Registra" per inviare il primo vocale.</p>
+            </div>`;
         return;
     }
 
@@ -749,12 +799,18 @@ function renderWorkerHistory() {
             <div class="flex items-start justify-between">
                 <div>
                     <span class="text-[11px] font-bold text-slate-400 uppercase">${formatDateIT(r.data)}</span>
-                    <h4 class="font-bold text-sm text-slate-900">${escapeHtml(r.cantiere)}</h4>
+                    <h4 class="font-bold text-sm text-slate-900">${r.cantiere}</h4>
                 </div>
-                <span class="bg-emerald-100 text-emerald-800 text-xs font-extrabold px-2.5 py-1 rounded-lg">${Number(r.ore_totali || 0).toFixed(1)} h</span>
+                <span class="bg-emerald-100 text-emerald-800 text-xs font-extrabold px-2.5 py-1 rounded-lg">
+                    ${r.ore_totali.toFixed(1)} h
+                </span>
             </div>
-            <p class="text-xs font-semibold text-slate-600"><i class="fa-regular fa-clock text-amber-500 mr-1"></i> ${r.ora_inizio} - ${r.ora_fine}</p>
-            <p class="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">${escapeHtml(r.lavori_svolti)}</p>
+            <p class="text-xs font-semibold text-slate-600">
+                <i class="fa-regular fa-clock text-amber-500 mr-1"></i> ${r.ora_inizio} - ${r.ora_fine}
+            </p>
+            <p class="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100 leading-relaxed">
+                ${r.lavori_svolti}
+            </p>
         </div>
     `
         )
@@ -792,7 +848,10 @@ function renderMasterView() {
 
     const container = document.getElementById('master-reports-list');
     if (list.length === 0) {
-        container.innerHTML = `<div class="text-center py-10 bg-white rounded-2xl border border-dashed border-slate-300 text-xs text-slate-500">Nessun report trovato.</div>`;
+        container.innerHTML = `
+            <div class="text-center py-10 bg-white rounded-2xl border border-dashed border-slate-300">
+                <p class="text-sm font-semibold text-slate-500">Nessun report trovato con questi filtri</p>
+            </div>`;
         return;
     }
 
@@ -803,24 +862,28 @@ function renderMasterView() {
             <div class="flex items-start justify-between gap-2">
                 <div>
                     <div class="flex items-center gap-2">
-                        <span class="font-extrabold text-sm text-slate-900">${escapeHtml(r.operaio)}</span>
+                        <span class="font-extrabold text-sm text-slate-900">${r.operaio}</span>
                         <span class="text-[10px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">${formatDateIT(r.data)}</span>
                     </div>
-                    <p class="text-xs font-semibold text-amber-700 mt-0.5"><i class="fa-solid fa-location-dot mr-1"></i> ${escapeHtml(r.cantiere)}</p>
+                    <p class="text-xs font-semibold text-amber-700 mt-0.5">
+                        <i class="fa-solid fa-location-dot mr-1"></i> ${r.cantiere}
+                    </p>
                 </div>
                 <div class="text-right shrink-0">
-                    <span class="inline-block bg-slate-900 text-amber-400 font-extrabold text-xs px-2.5 py-1 rounded-lg">${Number(r.ore_totali || 0).toFixed(1)} h</span>
+                    <span class="inline-block bg-slate-900 text-amber-400 font-extrabold text-xs px-2.5 py-1 rounded-lg">${r.ore_totali.toFixed(1)} h</span>
                     <p class="text-[10px] font-semibold text-slate-400 mt-0.5">${r.ora_inizio} - ${r.ora_fine}</p>
                 </div>
             </div>
-            <p class="text-xs text-slate-700 leading-relaxed">${escapeHtml(r.lavori_svolti)}</p>
+            <p class="text-xs text-slate-700 leading-relaxed">${r.lavori_svolti}</p>
             <div class="pt-1 border-t border-slate-100">
                 <button onclick="toggleTranscript('${r.id}')" class="text-[11px] font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1.5">
                     <i class="fa-solid fa-quote-left text-amber-500"></i>
                     <span>Trascrizione vocale</span>
                     <i id="chev-${r.id}" class="fa-solid fa-chevron-down text-[10px] transition-transform"></i>
                 </button>
-                <div id="trans-${r.id}" class="hidden mt-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-[11px] text-slate-600 italic">"${escapeHtml(r.trascrizione_originale || '')}"</div>
+                <div id="trans-${r.id}" class="hidden mt-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-[11px] text-slate-600 italic">
+                    "${r.trascrizione_originale}"
+                </div>
             </div>
         </div>
     `
@@ -831,8 +894,13 @@ function renderMasterView() {
 function toggleTranscript(id) {
     const box = document.getElementById(`trans-${id}`);
     const chev = document.getElementById(`chev-${id}`);
-    box.classList.toggle('hidden');
-    chev.classList.toggle('rotate-180');
+    if (box.classList.contains('hidden')) {
+        box.classList.remove('hidden');
+        chev.classList.add('rotate-180');
+    } else {
+        box.classList.add('hidden');
+        chev.classList.remove('rotate-180');
+    }
 }
 
 // ==========================================
@@ -849,17 +917,18 @@ function exportCSV() {
     const rows = list.map((r) =>
         [
             r.data,
-            `"${String(r.operaio || '').replace(/"/g, '""')}"`,
+            `"${r.operaio.replace(/"/g, '""')}"`,
             r.ora_inizio,
             r.ora_fine,
-            String(r.ore_totali || 0).replace('.', ','),
-            `"${String(r.cantiere || '').replace(/"/g, '""')}"`,
-            `"${String(r.lavori_svolti || '').replace(/"/g, '""')}"`,
-            `"${String(r.trascrizione_originale || '').replace(/"/g, '""')}"`
+            String(r.ore_totali).replace('.', ','),
+            `"${r.cantiere.replace(/"/g, '""')}"`,
+            `"${r.lavori_svolti.replace(/"/g, '""')}"`,
+            `"${(r.trascrizione_originale || '').replace(/"/g, '""')}"`
         ].join(';')
     );
 
-    const blob = new Blob(['\uFEFF' + [headers.join(';'), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const csvContent = '\uFEFF' + [headers.join(';'), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -868,22 +937,14 @@ function exportCSV() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    showToast('File CSV scaricato!', 'success');
-}
 
-function escapeHtml(str) {
-    return String(str || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
+    showToast('File CSV scaricato per Excel!', 'success');
 }
 
 function formatDateIT(isoDate) {
     if (!isoDate) return '';
-    const parts = String(isoDate).split('-');
-    return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : isoDate;
+    const [y, m, d] = isoDate.split('-');
+    return `${d}/${m}/${y}`;
 }
 
 function showToast(message, type = 'success') {
@@ -894,12 +955,21 @@ function showToast(message, type = 'success') {
         warning: 'bg-amber-500 text-slate-900',
         info: 'bg-slate-800 text-white'
     };
+    const icons = {
+        success: 'fa-circle-check',
+        error: 'fa-circle-xmark',
+        warning: 'fa-triangle-exclamation',
+        info: 'fa-circle-info'
+    };
     const toast = document.createElement('div');
-    toast.className = `${colors[type] || colors.info} px-4 py-3 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2 transition-all duration-300 opacity-0 -translate-y-2`;
-    toast.textContent = message;
+    toast.className = `${colors[type]} px-4 py-3 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2 transition-all duration-300 opacity-0 -translate-y-2`;
+    toast.innerHTML = `<i class="fa-solid ${icons[type]} text-sm"></i><span>${message}</span>`;
     container.appendChild(toast);
 
-    requestAnimationFrame(() => toast.classList.remove('opacity-0', '-translate-y-2'));
+    requestAnimationFrame(() => {
+        toast.classList.remove('opacity-0', '-translate-y-2');
+    });
+
     setTimeout(() => {
         toast.classList.add('opacity-0', '-translate-y-2');
         setTimeout(() => toast.remove(), 300);
