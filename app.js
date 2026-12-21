@@ -452,43 +452,94 @@ function initSpeechRecognition() {
     }
     const recognition = new SpeechRecognition();
     recognition.lang = 'it-IT';
-    recognition.continuous = true;
+    recognition.continuous = false;
     recognition.interimResults = true;
 
-    // Su Android Chrome, interimResults può restituire l'intera frase accumulata:
-    // usiamo solo i segmenti finali (isFinal) per evitare duplicazioni.
-    let committedTranscript = '';
+    let finalSegments = [];
+    let lastInterim = '';
 
-    recognition.onstart = () => {
-        committedTranscript = '';
-    };
+    const collapseRepeatedPhrases = (input) => {
+        const clean = input.replace(/\s+/g, ' ').trim();
+        if (!clean) return '';
 
-    recognition.onresult = (event) => {
-        let finalChunk = '';
-        let interimChunk = '';
-
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-            const result = event.results[i];
-            const text = (result[0] && result[0].transcript ? result[0].transcript : '').trim();
-            if (!text) continue;
-
-            if (result.isFinal) {
-                // Evita di ri-appendere un testo identico già consolidato
-                if (!committedTranscript.toLowerCase().endsWith(text.toLowerCase())) {
-                    committedTranscript = (committedTranscript + ' ' + text).trim();
-                }
-            } else {
-                interimChunk = text;
+        // Rimuove ripetizioni consecutive di parole identiche ("Oggi Oggi" -> "Oggi")
+        const words = clean.split(' ');
+        const dedupWords = [];
+        for (const w of words) {
+            if (dedupWords.length === 0 || dedupWords[dedupWords.length - 1].toLowerCase() !== w.toLowerCase()) {
+                dedupWords.push(w);
             }
         }
 
-        // Se il browser non marca mai isFinal (caso raro), evita duplicati consecutivi
-        if (!finalChunk && interimChunk && event.resultIndex === event.results.length - 1 && event.results.length === 1) {
-            state.currentTranscript = interimChunk;
-        } else {
-            state.currentTranscript = (committedTranscript + (interimChunk ? ' ' + interimChunk : '')).trim();
+        // Rimuove prefissi/frasi ripetute che si sovrappongono ("ho lavorato dalle ho lavorato dalle 8:00")
+        let result = dedupWords.join(' ');
+        const tokens = result.split(' ');
+        const out = [];
+        for (let i = 0; i < tokens.length; i++) {
+            out.push(tokens[i]);
+            // Se la finestra appena aggiunta ripete esattamente la precedente di 2..6 parole, la taglia
+            for (let len = 6; len >= 2; len--) {
+                if (out.length >= len * 2) {
+                    const prev = out.slice(out.length - len * 2, out.length - len).join(' ').toLowerCase();
+                    const curr = out.slice(out.length - len).join(' ').toLowerCase();
+                    if (prev === curr) {
+                        out.splice(out.length - len, len);
+                        break;
+                    }
+                }
+            }
+        }
+        return out.join(' ').trim();
+    };
+
+    recognition.onstart = () => {
+        finalSegments = [];
+        lastInterim = '';
+    };
+
+    recognition.onresult = (event) => {
+        let interimCandidate = '';
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+            const res = event.results[i];
+            const text = (res[0] && res[0].transcript ? res[0].transcript : '').trim();
+            if (!text) continue;
+
+            if (res.isFinal) {
+                const prev = finalSegments[finalSegments.length - 1] || '';
+                const textLower = text.toLowerCase();
+                const prevLower = prev.toLowerCase();
+
+                // Se il nuovo segmento finale è una versione estesa del precedente, sostituisce l'ultimo
+                if (prev && textLower.startsWith(prevLower)) {
+                    finalSegments[finalSegments.length - 1] = text;
+                } else if (!prev || !prevLower.endsWith(textLower)) {
+                    finalSegments.push(text);
+                }
+                lastInterim = '';
+            } else {
+                interimCandidate = text;
+            }
         }
 
+        const baseFinal = finalSegments.join(' ').trim();
+        let combined = baseFinal;
+
+        if (interimCandidate) {
+            const baseLower = baseFinal.toLowerCase();
+            const interLower = interimCandidate.toLowerCase();
+            if (baseFinal && interLower.startsWith(baseLower)) {
+                // Su Android Chrome interim spesso contiene già tutto il finale
+                combined = interimCandidate;
+            } else if (!baseFinal || !baseLower.endsWith(interLower)) {
+                combined = (baseFinal + ' ' + interimCandidate).trim();
+            }
+            lastInterim = interimCandidate;
+        } else if (lastInterim && !baseFinal) {
+            combined = lastInterim;
+        }
+
+        state.currentTranscript = collapseRepeatedPhrases(combined);
         document.getElementById('live-transcript-text').textContent = state.currentTranscript || 'In ascolto...';
     };
 
