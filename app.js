@@ -455,14 +455,40 @@ function initSpeechRecognition() {
     recognition.continuous = true;
     recognition.interimResults = true;
 
+    // Su Android Chrome, interimResults può restituire l'intera frase accumulata:
+    // usiamo solo i segmenti finali (isFinal) per evitare duplicazioni.
+    let committedTranscript = '';
+
+    recognition.onstart = () => {
+        committedTranscript = '';
+    };
+
     recognition.onresult = (event) => {
-        let finalStr = '';
-        let interimStr = '';
-        for (let i = 0; i < event.results.length; i++) {
-            if (event.results[i].isFinal) finalStr += event.results[i][0].transcript + ' ';
-            else interimStr += event.results[i][0].transcript;
+        let finalChunk = '';
+        let interimChunk = '';
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+            const result = event.results[i];
+            const text = (result[0] && result[0].transcript ? result[0].transcript : '').trim();
+            if (!text) continue;
+
+            if (result.isFinal) {
+                // Evita di ri-appendere un testo identico già consolidato
+                if (!committedTranscript.toLowerCase().endsWith(text.toLowerCase())) {
+                    committedTranscript = (committedTranscript + ' ' + text).trim();
+                }
+            } else {
+                interimChunk = text;
+            }
         }
-        state.currentTranscript = (finalStr + interimStr).trim();
+
+        // Se il browser non marca mai isFinal (caso raro), evita duplicati consecutivi
+        if (!finalChunk && interimChunk && event.resultIndex === event.results.length - 1 && event.results.length === 1) {
+            state.currentTranscript = interimChunk;
+        } else {
+            state.currentTranscript = (committedTranscript + (interimChunk ? ' ' + interimChunk : '')).trim();
+        }
+
         document.getElementById('live-transcript-text').textContent = state.currentTranscript || 'In ascolto...';
     };
 
